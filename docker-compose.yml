@@ -1,0 +1,127 @@
+name: replay
+
+# REPLAY — Containerized Incident Reproduction Engine
+#   db          PostgreSQL 15 (hosts the Odoo database `replay_lab` and the REPLAY database `replay`)
+#   odoo-init   one-shot: creates/updates the `replay_lab` Odoo database and installs the addon
+#   odoo        Odoo 17 with the replay_lab addon (target system under reproduction)
+#   backend     FastAPI API + replay execution engine
+#   frontend    React dashboard (built with Vite, served by nginx, proxies /api to backend)
+
+x-odoo-env: &odoo-env
+  HOST: db
+  PORT: "5432"
+  USER: ${POSTGRES_USER:-odoo}
+  PASSWORD: ${POSTGRES_PASSWORD:-odoo}
+
+x-odoo-volumes: &odoo-volumes
+  - ./odoo/addons:/mnt/extra-addons:ro
+  - ./odoo/config/odoo.conf:/etc/odoo/odoo.conf:ro
+  - odoo-data:/var/lib/odoo
+
+services:
+  db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-odoo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-odoo}
+      POSTGRES_DB: postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [replay-net]
+
+  odoo-init:
+    image: odoo:17.0
+    environment: *odoo-env
+    volumes: *odoo-volumes
+    command:
+      - odoo
+      - -c
+      - /etc/odoo/odoo.conf
+      - -d
+      - ${ODOO_DB:-replay_lab}
+      - -i
+      - replay_lab
+      - -u
+      - replay_lab
+      - --without-demo=all
+      - --stop-after-init
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks: [replay-net]
+
+  odoo:
+    image: odoo:17.0
+    restart: unless-stopped
+    environment: *odoo-env
+    volumes: *odoo-volumes
+    command: ["odoo", "-c", "/etc/odoo/odoo.conf", "-d", "${ODOO_DB:-replay_lab}"]
+    ports:
+      - "${ODOO_PORT:-8069}:8069"
+    depends_on:
+      odoo-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8069/web/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    networks: [replay-net]
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-odoo}:${POSTGRES_PASSWORD:-odoo}@db:5432/replay
+      ODOO_URL: http://odoo:8069
+      ODOO_DB: ${ODOO_DB:-replay_lab}
+      ODOO_USER: ${ODOO_USER:-admin}
+      ODOO_PASSWORD: ${ODOO_PASSWORD:-admin}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Root Cause & Fix Assistant. Empty = limited diagnostic mode (no AI). Keys come only from .env.
+      ANALYSIS_PROVIDER: ${ANALYSIS_PROVIDER:-none}
+      ANALYSIS_API_KEY: ${ANALYSIS_API_KEY:-}
+      ANALYSIS_MODEL: ${ANALYSIS_MODEL:-}
+      ANALYSIS_BASE_URL: ${ANALYSIS_BASE_URL:-}
+      ANALYSIS_TIMEOUT: ${ANALYSIS_TIMEOUT:-60}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      odoo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [replay-net]
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_started
+    networks: [replay-net]
+
+volumes:
+  db-data:
+  odoo-data:
+
+networks:
+  replay-net:
+    driver: bridge

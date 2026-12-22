@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- Supported FX rates for the key_error scenario. SAR/JPY are intentionally absent. -->
+        <record id="param_fx_rates" model="ir.config_parameter">
+            <field name="key">replay_lab.fx_rates</field>
+            <field name="value">{"USD": 1.0, "EUR": 0.92}</field>
+        </record>
+        <record id="secret_demo" model="replay.secret">
+            <field name="name">payment_gateway_key</field>
+            <field name="value">not-a-real-secret</field>
+        </record>
+    </data>
+</odoo>

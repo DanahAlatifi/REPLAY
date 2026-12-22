@@ -407,4 +407,5 @@ REPLAY/
 - The `slow_operation` server call keeps running after the client gives up, up to the 30 s cap. Its evidence row appears later.
 - There is no authentication on the REPLAY API itself. It is intended for local or trusted-network use.
 #   R E P L A Y  
+ #   R E P L A Y  
  

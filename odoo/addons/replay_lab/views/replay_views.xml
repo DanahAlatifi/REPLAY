@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_replay_execution_tree" model="ir.ui.view">
+        <field name="name">replay.execution.tree</field>
+        <field name="model">replay.execution</field>
+        <field name="arch" type="xml">
+            <tree create="false" decoration-danger="status == 'failed'" decoration-success="status == 'succeeded'">
+                <field name="create_date"/>
+                <field name="scenario_code"/>
+                <field name="status"/>
+                <field name="exception_type"/>
+                <field name="duration_ms"/>
+                <field name="correlation_id"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="view_replay_execution_form" model="ir.ui.view">
+        <field name="name">replay.execution.form</field>
+        <field name="model">replay.execution</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false">
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="scenario_code"/>
+                            <field name="status"/>
+                            <field name="correlation_id"/>
+                            <field name="duration_ms"/>
+                        </group>
+                        <group>
+                            <field name="odoo_version"/>
+                            <field name="database"/>
+                            <field name="create_date"/>
+                        </group>
+                    </group>
+                    <group string="Failure">
+                        <field name="exception_type"/>
+                        <field name="exception_message"/>
+                        <field name="params_json"/>
+                    </group>
+                    <field name="server_traceback" widget="text" class="font-monospace"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_replay_record_tree" model="ir.ui.view">
+        <field name="name">replay.record.tree</field>
+        <field name="model">replay.record</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="reference"/>
+                <field name="name"/>
+                <field name="quantity"/>
+                <field name="amount_total"/>
+                <field name="state"/>
+            </tree>
+        </field>
+    </record>
+
+    <record id="action_replay_execution" model="ir.actions.act_window">
+        <field name="name">Executions</field>
+        <field name="res_model">replay.execution</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+
+    <record id="action_replay_record" model="ir.actions.act_window">
+        <field name="name">Records</field>
+        <field name="res_model">replay.record</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+
+    <menuitem id="menu_replay_root" name="REPLAY Lab" sequence="90" groups="base.group_system"/>
+    <menuitem id="menu_replay_execution" name="Executions" parent="menu_replay_root" action="action_replay_execution" sequence="10"/>
+    <menuitem id="menu_replay_record" name="Records" parent="menu_replay_root" action="action_replay_record" sequence="20"/>
+</odoo>

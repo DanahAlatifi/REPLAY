@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_replay_record_user,replay.record user,model_replay_record,base.group_user,1,1,1,1
+access_replay_execution_user,replay.execution user,model_replay_execution,base.group_user,1,0,0,0
+access_replay_execution_system,replay.execution system,model_replay_execution,base.group_system,1,1,1,1
+access_replay_secret_system,replay.secret system,model_replay_secret,base.group_system,1,1,1,1
