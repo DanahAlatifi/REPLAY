@@ -70,7 +70,7 @@ export const IconClose = ({ size }: P) => (
 );
 export const Logo = ({ size = 18 }: P) => (
   <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M11 8.5v15l12-7.5z" fill="#D6BEB5" />
-    <path d="M7 7.5v17" stroke="#D6BEB5" strokeWidth="2.4" strokeLinecap="round" />
+    <path d="M11 8.5v15l12-7.5z" fill="#DAC2B2" />
+    <path d="M7 7.5v17" stroke="#DAC2B2" strokeWidth="2.4" strokeLinecap="round" />
   </svg>
 );

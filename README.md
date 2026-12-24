@@ -162,7 +162,7 @@ Custom scenarios are stored in the backend database (table `custom_scenarios`), 
 
 ## Root Cause & Fix Assistant
 
-Every run detail page has a **Root cause analysis** panel. On request it analyses the recorded evidence (scenario, expected vs actual result, error message, RPC and server tracebacks, server record, log, earlier runs) and shows six sections: **Incident summary, Root cause, Supporting evidence, Suggested fix** (with *where to look*), **Verification steps** and **Confidence level**.
+Every run page has a **Root cause analysis** section. On request it analyses the recorded evidence (scenario, expected vs actual result, error message, RPC and server tracebacks, server record, log, earlier runs) and shows six sections: **Incident summary, Root cause, Supporting evidence, Suggested fix** (with *where to look*), **Verification steps** and **Confidence level**.
 
 Rules the assistant follows, enforced in code (`backend/app/analysis/`):
 
@@ -238,29 +238,35 @@ Invoke-WebRequest "http://localhost:8000/api/runs/$($run.id)/report?format=markd
 
 ## Dashboard
 
-A compact desktop workspace with a sidebar (navigation, live environment status, language switcher):
+REPLAY opens on a workspace for starting and resuming investigations. A slim top bar holds the sections, the live environment status and the language switch.
 
-- **Overview:** a statistics strip (total executions, reproduced failures, successful control runs, failed or environment-error runs, reproduction rate, outcome distribution, average duration), **today's replay activity** as a timeline, live **environment status**, runs per scenario, the most-used scenarios with a one-click **Run** (quick-run panel), and recent activity.
-- **Scenarios:** a master–detail library. The list is grouped by category and searchable in both languages. The detail pane explains what the scenario simulates and the expected behavior in plain language. It also shows the technical expectation (exception class, message), severity, the last result with a link to its runs, and the validated parameter form with **Run replay**.
-- **Replay history:** every run, with status and scenario filters kept in the URL (`/runs?status=reproduced&scenario=key_error`) and pagination.
-- **Reports:** every run with one-click Markdown and JSON report downloads.
-- **Scenario Builder:** a configuration workspace for custom scenarios. On the left is your list with each scenario's last result. The centre has a numbered editor (definition, operation, inputs, expected result) with client-side checks and translated server validation. On the right is the read-only **execution plan** (exactly what will be sent to Odoo) and the scenario's execution history.
-- **Run detail (investigation workspace):** a plain-language verdict and expected-vs-actual comparison at the top, then error details. **Technical evidence** is kept separate, in tabs: RPC traceback, server traceback, the `replay.execution` server record, and the raw execution log. A side panel holds execution facts (run ID with copy, scenario, start/finish, duration, Odoo version, database, replay link), parameters and the engine's raw verdict. Actions: **Run again**, report (.md), JSON, delete. Between the summary and the evidence is the **Root cause analysis** panel, an investigation report with six numbered sections rather than a chat (see below).
+- **Home** (`/`): one row to reproduce an issue (environment, scenario, inputs, **Run replay**), then open investigations, recent runs and recently used scenarios. With no runs yet it becomes a four-step start guide.
+- **Scenarios** (`/scenarios`): built-in and custom scenarios in one searchable list, each with its run form, explanation and past runs. **Create scenario**, **Edit scenario** and **Use as a starting point** open the Builder.
+- **Scenario Builder** (`/builder`): the four-part editor beside the read-only execution plan and the scenario's history. It asks before unsaved changes are lost.
+- **Runs** (`/runs`): every run, with status and scenario filters kept in the URL (`/runs?status=reproduced&scenario=key_error`) and pagination.
+- **Run** (`/runs/:id`): the investigation's runs, the cause, fix and verification, and the tracebacks, log and server record, side by side.
+- **Reports** (`/reports`, `/reports/:id`): read a report in the app, or download it as Markdown or JSON.
+- **Environment** (`/environment`): state, version and response time of each service, the read-only configuration, and the command to try when something is wrong.
+- **Overview** (`/overview`): totals, outcome distribution, today's activity and runs per scenario.
+
+**Investigations.** A run and every replay started from it (`replay_of`) are shown as one investigation. Home lists those that were replayed at least once or ended in an unexpected error, until a replay verifies them. Nothing extra is stored: the grouping is worked out from the 200 most recent runs.
+
+When Odoo or the API is not ready, the run buttons are disabled and the reason is shown.
 
 Environment status never shows a service as ready unless the live check in `GET /api/environment` just confirmed it. If the API cannot be reached, all three services show as unavailable. If the backend runs on SQLite (dev mode), PostgreSQL is shown as "needs attention", never ready.
 
-The design uses only the REPLAY palette:
+The design is built on the REPLAY palette:
 
-| Wild Rice | Awakening | Ash Pink | Barn Door | Gunsmoke |
+| Salmon Pink | Soft Sandstone | Pearl | Olive Slate | Dark Pewter |
 |---|---|---|---|---|
-| `#D6BEB5` | `#BA9D9B` | `#9A8E92` | `#8E5D59` | `#7B7A76` |
+| `#BF897F` | `#DAC2B2` | `#F7F2E0` | `#707B6D` | `#3A3D3A` |
 
-Off-whites, lines and text colours are mixed from these five (CSS `color-mix`). Statuses differ by shape and label as well as colour (tinted, outlined, hatched or dashed badges), and severity is a 4-step meter plus a word. Fonts are **IBM Plex Sans**, **IBM Plex Sans Arabic** and **IBM Plex Mono**. They are bundled with the app (`@fontsource`), so no font CDN is needed.
+Text uses deeper shades of the same hues to keep at least 4.5:1 contrast. Ochre (`#8A6116`) is the one colour outside the palette and is used only for unexpected errors and warnings. Statuses differ by shape and label as well as colour (tinted, outlined, hatched or dashed badges), and severity is a 4-step meter plus a word. Fonts are **IBM Plex Sans**, **IBM Plex Sans Arabic** and **IBM Plex Mono**. They are bundled with the app (`@fontsource`), so no font CDN is needed.
 
 ## Arabic and English
 
-- The switcher sits at the bottom of the sidebar (top bar on small screens). The choice is stored in `localStorage` (`replay.language`) and restored after a refresh.
-- Arabic switches the whole document to `dir="rtl"`. The layout uses CSS logical properties, so the sidebar, tables, timeline, drawer and arrows mirror without separate RTL styles.
+- The switcher sits in the top bar. The choice is stored in `localStorage` (`replay.language`) and restored after a refresh.
+- Arabic switches the whole document to `dir="rtl"`. The layout uses CSS logical properties, so the top bar, panes, tables, timeline, drawer and arrows mirror without separate RTL styles.
 - Localization uses **i18next** and **react-i18next**, with translations in `frontend/src/i18n/en.ts` and `ar.ts`. These cover navigation, buttons, statuses, severities, categories, notifications, empty states, errors, validation messages and every scenario explanation. Arabic uses full plural forms (zero/one/two/few/many/other). A test fails if any English key is missing in Arabic.
 - Technical content stays unchanged and left-to-right in both languages: exception names, raw error messages, tracebacks, the execution log, run IDs, parameters and durations.
 - Dates use `Intl` with the selected language. Arabic keeps Latin digits so run IDs, timestamps and durations stay consistent with the logs.
@@ -283,7 +289,7 @@ To add a language, copy `en.ts`, translate it, and register it in `frontend/src/
 | Backend unit (pytest, 129 tests) | `backend/tests/` | parameter validation, allowlist, JSON-RPC client error mapping, every verdict path, infra failures, all API endpoints including `/api/environment`, reports, stats, crash recovery, CORS; custom scenario create / edit / delete, rejection of unsupported operations and code fields, parameter validation, execution of every operation, history and snapshots; analysis in rule mode for every outcome, AI mode with guardrails (mocked provider), provider failures and fallback, Arabic output, verification states; migration of a v1.0 database |
 | Backend integration (pytest, 22 tests) | `backend/tests/test_integration.py` | the real API against a real Odoo 17: every built-in scenario, every custom operation type, analysis of real tracebacks, timeout, not-reproduced |
 | Odoo addon (Odoo test runner, 18 tests) | `odoo/addons/replay_lab/tests/` | each built-in handler and each operation raises the genuine exception; unknown operations and inputs refused inside Odoo; non-admin refusal |
-| Frontend (vitest + Testing Library, 43 tests) | `frontend/src/test/` | API client, formatting, parameter validation, launch flow, run detail (explanation, evidence tabs, re-run, not-found), history and URL filters, report links, environment status honesty (down / SQLite / API unreachable), overview statistics, translation completeness, Arabic plurals, RTL/LTR switching and persistence; Scenario Builder create / validate (client and translated server errors) / edit / run / delete; analysis panel sections, confirmed vs hypothesis, AI vs limited mode labels, provider fallback, verification replay, Arabic rendering |
+| Frontend (vitest + Testing Library, 58 tests) | `frontend/src/test/` | API client, formatting, parameter validation, launch flow, run detail (explanation, evidence tabs, re-run, not-found), history and URL filters, report links, environment status honesty (down / SQLite / API unreachable), overview statistics, translation completeness, Arabic plurals, RTL/LTR switching and persistence; Scenario Builder create / validate (client and translated server errors) / edit / run / delete; analysis panel sections, confirmed vs hypothesis, AI vs limited mode labels, provider fallback, verification replay, Arabic rendering |
 
 Manual equivalents:
 
@@ -390,7 +396,7 @@ REPLAY/
 | `setup.ps1` cannot be loaded ("running scripts is disabled") | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in the same window |
 | "Docker is installed but the engine is not running" | start Docker Desktop and wait for "Engine running" |
 | Port 8069 / 8000 / 5173 already in use | change `ODOO_PORT` / `BACKEND_PORT` / `FRONTEND_PORT` in `.env`, then rerun `setup.ps1` |
-| Dashboard shows "Target not ready" | `docker compose logs odoo-init odoo`; on first start Odoo needs a minute or two |
+| The top bar shows "Environment needs attention" | `docker compose logs odoo-init odoo`; on first start Odoo needs a minute or two |
 | Every run ends in `infra_error: Addon replay_lab not installed` | `docker compose run --rm odoo-init`, then `docker compose restart odoo` |
 | `Authentication failed for user 'admin'` | the admin password was changed in Odoo: update `ODOO_PASSWORD` in `.env`, then `docker compose up -d backend` |
 | Want a clean slate | `.\scripts\reset.ps1`, then `.\scripts\setup.ps1` |

@@ -120,7 +120,7 @@ describe("Scenario Builder", () => {
     renderBuilder("/builder?id=abc123");
     const desc = await screen.findByLabelText("Description");
     await waitFor(() => expect(desc).toHaveValue("Lines arrive negative"));
-    expect(within(screen.getByTestId("custom-list")).getByText("Negative import quantity")).toBeInTheDocument();
+    expect(within(screen.getByTestId("editor")).getByRole("heading", { name: "Negative import quantity" })).toBeInTheDocument();
 
     await userEvent.clear(desc);
     await userEvent.type(desc, "Updated description");
@@ -182,8 +182,13 @@ describe("Root cause analysis panel", () => {
     expect(screen.getByText(/To enable AI analysis/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Analyze evidence" }));
     expect(await screen.findByTestId("analysis-root")).toHaveTextContent("Unguarded division by zero");
-    for (const heading of ["Incident summary", "Root cause", "Supporting evidence", "Suggested fix", "Verification steps", "Confidence level"]) {
-      expect(screen.getByRole("heading", { name: new RegExp(`^\\d\\s*${heading}`) })).toBeInTheDocument();
+    // Cause, fix and verification are in view; the rest opens on request.
+    for (const heading of ["Root cause", "Suggested fix", "Fix verification"]) {
+      expect(screen.getByRole("heading", { name: new RegExp(`^${heading}`) })).toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByText("Evidence, steps and limits"));
+    for (const heading of ["Incident summary", "Supporting evidence", "Where to look", "Verification steps", "Confidence level"]) {
+      expect(screen.getByRole("heading", { name: new RegExp(`^${heading}`) })).toBeInTheDocument();
     }
     expect(screen.getAllByText("Confirmed").length).toBeGreaterThan(0);
     expect(screen.getByText("Hypothesis")).toBeInTheDocument();
@@ -209,6 +214,7 @@ describe("Root cause analysis panel", () => {
       [`/api/runs/${runFixture.id}/analysis`]: { ...ANALYSIS, mode: "ai", provider: "anthropic", model: "claude-sonnet-5-5" },
     });
     renderPanel();
+    await screen.findByTestId("analysis-root");
     expect(await screen.findByTestId("analysis-mode")).toHaveTextContent("AI-assisted · anthropic · claude-sonnet-5-5");
   });
 
@@ -270,7 +276,8 @@ describe("Root cause analysis panel", () => {
       [`/api/runs/${runFixture.id}/analysis`]: ANALYSIS,  // stored analysis is in English
     });
     renderPanel();
-    expect(await screen.findByRole("heading", { name: /السبب الجذري/ })).toBeInTheDocument();
+    await screen.findByTestId("analysis-root");
+    expect(screen.getByRole("heading", { name: /السبب الجذري/ })).toBeInTheDocument();
     expect(screen.getByText("هذا التحليل باللغة English.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "التحليل باللغة العربية" })).toBeInTheDocument();
     expect(screen.getByTestId("analysis-mode")).toHaveTextContent("وضع التشخيص المحدود");

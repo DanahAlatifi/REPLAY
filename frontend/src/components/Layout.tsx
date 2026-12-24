@@ -1,48 +1,41 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
-import { EnvironmentProvider, EnvironmentRail } from "./Environment";
-import { IconBuilder, IconHistory, IconOverview, IconReports, IconScenarios, Logo } from "./Icons";
+import { ConfirmProvider } from "./Confirm";
+import { EnvironmentLink, EnvironmentProvider } from "./Environment";
+import { Logo } from "./Icons";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { ToastProvider } from "./Toast";
 
 export function Layout() {
   const { t } = useTranslation();
+  // The Builder is part of the scenario library, so its tab stays marked there.
+  const inBuilder = useLocation().pathname.startsWith("/builder");
   return (
     <EnvironmentProvider>
       <ToastProvider>
-        <div className="shell">
-          <aside className="rail">
-            <NavLink to="/" className="brand" aria-label="REPLAY">
-              <span className="brand-mark"><Logo size={16} /></span>
-              <span>
-                <div className="brand-name">REPLAY</div>
-                <div className="brand-sub">{t("app.tagline")}</div>
-              </span>
-            </NavLink>
-            <nav className="nav" aria-label={t("nav.workspace")}>
-              <span className="label">{t("nav.workspace")}</span>
-              <NavLink to="/" end><IconOverview size={16} /> {t("nav.overview")}</NavLink>
-              <NavLink to="/scenarios"><IconScenarios size={16} /> {t("nav.scenarios")}</NavLink>
-              <NavLink to="/builder"><IconBuilder size={16} /> {t("nav.builder")}</NavLink>
-              <NavLink to="/runs"><IconHistory size={16} /> {t("nav.history")}</NavLink>
-              <NavLink to="/reports"><IconReports size={16} /> {t("nav.reports")}</NavLink>
-            </nav>
-            <div className="rail-foot">
-              <div className="rail-section">
-                <span className="label">{t("nav.environment")}</span>
-                <EnvironmentRail />
-              </div>
-              <div className="rail-section">
-                <span className="label">{t("lang.label")}</span>
+        <ConfirmProvider>
+          <div className="shell">
+            <header className="topbar">
+              <NavLink to="/" className="brand" aria-label="REPLAY"><Logo size={20} /> REPLAY</NavLink>
+              <nav className="nav" aria-label={t("nav.main")}>
+                <NavLink to="/" end>{t("nav.home")}</NavLink>
+                <NavLink to="/scenarios" className={({ isActive }) => (isActive || inBuilder ? "active" : "")}>{t("nav.scenarios")}</NavLink>
+                <NavLink to="/runs">{t("nav.history")}</NavLink>
+                <NavLink to="/reports">{t("nav.reports")}</NavLink>
+                <NavLink to="/environment">{t("nav.environment")}</NavLink>
+                <NavLink to="/overview">{t("nav.overview")}</NavLink>
+              </nav>
+              <div className="bar-end">
+                <EnvironmentLink />
                 <LanguageSwitcher />
               </div>
-            </div>
-          </aside>
-          <main className="main">
-            <Outlet />
-          </main>
-        </div>
+            </header>
+            <main className="main">
+              <Outlet />
+            </main>
+          </div>
+        </ConfirmProvider>
       </ToastProvider>
     </EnvironmentProvider>
   );

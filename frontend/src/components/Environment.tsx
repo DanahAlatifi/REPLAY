@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { NavLink } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { api, type EnvironmentHealth, type ServiceHealth } from "../api";
@@ -8,7 +9,7 @@ import { usePoll } from "../lib/usePoll";
 type EnvState = { data: EnvironmentHealth | null; error: unknown; loading: boolean };
 const EnvContext = createContext<EnvState>({ data: null, error: null, loading: true });
 
-/** Polls GET /api/environment once for the whole app (sidebar + overview share it). */
+/** Polls GET /api/environment once for the whole app (top bar, Home, Environment and Overview share it). */
 export function EnvironmentProvider({ children }: { children: ReactNode }) {
   const { data, error, loading } = usePoll(() => api.environment(), [], { interval: 15000, active: () => true });
   return <EnvContext.Provider value={{ data, error, loading }}>{children}</EnvContext.Provider>;
@@ -37,28 +38,40 @@ export function useServiceRows() {
   });
 }
 
-export function EnvironmentRail() {
+/** The whole environment in one word, for the top bar. */
+export function useEnvironmentState(): { status: "up" | "down" | "degraded" | "checking"; text: string } {
   const { t } = useTranslation();
   const rows = useServiceRows();
+  const { error } = useEnvironment();
+  if (error) return { status: "down", text: t("env.barDown") };
+  if (rows.some((r) => r.status === "checking")) return { status: "checking", text: t("env.checking") };
+  if (rows.every((r) => r.status === "up")) return { status: "up", text: t("env.barReady") };
+  return { status: rows.some((r) => r.status === "down") ? "down" : "degraded", text: t("env.barAttention") };
+}
+
+/** Why a replay cannot start right now, or null. A check still in progress never blocks. */
+export function useRunBlock(): string | null {
+  const { t } = useTranslation();
+  const { error } = useEnvironment();
+  const odoo = useServiceRows().find((r) => r.key === "odoo");
+  if (error) return t("env.blockedApi");
+  if (odoo && (odoo.status === "down" || odoo.status === "degraded")) return t("env.blockedOdoo");
+  return null;
+}
+
+export function EnvironmentLink() {
+  const env = useEnvironmentState();
   return (
-    <div className="rail-env" data-testid="env-rail">
-      {rows.map((r) => (
-        <div className="row" key={r.key} title={`${t(`env.${r.key}`)}: ${t(`env.${r.status}`)}`}>
-          <span className={`dotline dot-${r.status}`} />
-          <span>{t(`env.${r.key}`)}</span>
-        </div>
-      ))}
-    </div>
+    <NavLink to="/environment" className="env-link" data-testid="env-link" data-status={env.status}>
+      <span className={`dotline dot-${env.status}`} /> {env.text}
+    </NavLink>
   );
 }
 
-export function EnvironmentPanel() {
-  const { t, i18n } = useTranslation();
-  const { data, error } = useEnvironment();
-  const rows = useServiceRows();
-  const allUp = rows.every((r) => r.status === "up");
-
-  function detail(key: ServiceHealth["key"], svc: ServiceHealth | null): string {
+/** One line of plain detail per service (version, database, addon state or the error). */
+export function useServiceDetail() {
+  const { t } = useTranslation();
+  return (key: ServiceHealth["key"], svc: ServiceHealth | null): string => {
     if (!svc) return "";
     if (key === "odoo") {
       if (svc.error) return svc.error;
@@ -71,7 +84,16 @@ export function EnvironmentPanel() {
       return `${firstToken(svc.version)} · ${svc.detail ?? ""}`;
     }
     return `v${svc.version}`;
-  }
+  };
+}
+
+export function EnvironmentPanel() {
+  const { t, i18n } = useTranslation();
+  const { data, error } = useEnvironment();
+  const rows = useServiceRows();
+  const allUp = rows.every((r) => r.status === "up");
+
+  const detail = useServiceDetail();
 
   return (
     <section className="panel" aria-labelledby="env-title">

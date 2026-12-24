@@ -36,6 +36,8 @@ export interface Scenario {
   tags: string[];
   target: string;
   source?: "builtin" | "custom";
+  /** Registered operation behind a custom scenario (set by lib/scenarios.ts). */
+  operation?: string;
 }
 
 export interface RunSummary {
@@ -155,6 +157,21 @@ export interface CustomScenario extends CustomScenarioInput {
   plan: { handler: string; inputs: Record<string, unknown>; expect: string };
 }
 
+/** GET /api/runs/{id}/report?format=json: everything recorded about one run, in one document. */
+export interface Report {
+  run: { id: string; status: RunStatus; verdict_reason: string | null; replay_of: string | null; started_at: string | null; finished_at: string | null; duration_ms: number | null };
+  scenario: Partial<Scenario> & { key: string };
+  parameters: Record<string, unknown>;
+  environment: { odoo_version: string | null; url: string | null; database: string | null; addon: string };
+  expectation: { error_type: string | null; message_contains: string | null };
+  observed: { error_type: string | null; message: string | null; traceback: string | null; result: Record<string, unknown> | null };
+  server_evidence: Record<string, unknown> | null;
+  timeline: { ts: string; level: string; source: string; message: string }[];
+  reproduce: { api: { method: string; path: string; body: unknown }; odoo_shell: string };
+  verification?: Verification;
+  analysis?: Pick<Analysis, "mode" | "provider" | "model" | "lang" | "created_at" | "root_cause" | "suggested_fixes" | "verification_steps" | "confidence">;
+}
+
 export type FieldError = { field: string; code: string; params: Record<string, unknown> };
 export type ClaimStatus = "confirmed" | "hypothesis" | "unknown";
 
@@ -260,6 +277,7 @@ export const api = {
     request<RunDetail>("/api/runs", { method: "POST", body: JSON.stringify({ scenario_key, params }) }),
   replay: (id: string) => request<RunDetail>(`/api/runs/${id}/replay`, { method: "POST" }),
   deleteRun: (id: string) => request<void>(`/api/runs/${id}`, { method: "DELETE" }),
+  report: (id: string) => request<Report>(`/api/runs/${id}/report?format=json`),
   reportUrl: (id: string, format: "json" | "markdown") => `${BASE}/api/runs/${id}/report?format=${format}`,
   operations: () => request<Operation[]>("/api/operations"),
   customScenarios: () => request<CustomScenario[]>("/api/custom-scenarios"),
