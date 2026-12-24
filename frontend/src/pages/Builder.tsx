@@ -1,18 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import {
   ApiError, api, type CustomScenario, type CustomScenarioInput, type FieldError, type Operation, type ParamSpec, type Scenario,
 } from "../api";
-import { IconPlay, IconTrash } from "../components/Icons";
+import { useConfirm } from "../components/Confirm";
+import { useRunBlock } from "../components/Environment";
+import { IconBack, IconPlay, IconTrash } from "../components/Icons";
 import { PageHead } from "../components/Layout";
 import { RunsTable } from "../components/RunsTable";
 import { validateParam } from "../components/ScenarioRunForm";
 import { Severity, StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/Toast";
+import { UnsavedGuard } from "../components/UnsavedGuard";
 import { relativeTime } from "../lib/format";
-import { errorText, opParamText, operationText } from "../lib/text";
+import { STARTING_POINTS } from "../lib/scenarios";
+import { errorText, opParamText, operationText, scenarioText } from "../lib/text";
+import { useTitle } from "../lib/title";
 import { usePoll } from "../lib/usePoll";
 
 const CATEGORIES = ["Data integrity", "Security", "Workflow", "Code defect", "Configuration", "Performance", "Control"];
@@ -33,6 +38,18 @@ function fromScenario(s: CustomScenario): Draft {
   return {
     name: s.name, description: s.description, purpose: s.purpose, category: s.category, severity: s.severity,
     operation: s.operation, config: { ...s.config }, expected_outcome: s.expected_outcome, expected_message: s.expected_message ?? "",
+  };
+}
+
+/** A new draft that starts from a built-in scenario: same operation, shared inputs, same expected error. */
+function fromBuiltin(s: Scenario, ops: Operation[], title: string, summary: string): Draft | null {
+  const start = STARTING_POINTS[s.key];
+  const op = ops.find((o) => o.key === start?.operation);
+  if (!op) return null;
+  const shared = Object.fromEntries(s.params.filter((p) => start.params.includes(p.name)).map((p) => [p.name, p.default]));
+  return {
+    ...blankDraft(op), name: title.slice(0, 80), description: summary, category: s.category, severity: s.severity,
+    config: { ...blankDraft(op).config, ...shared },
   };
 }
 
@@ -101,13 +118,17 @@ export function Builder() {
   const navigate = useNavigate();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
+  const confirm = useConfirm();
+  const blocked = useRunBlock();
   const selectedId = params.get("id");
+  const from = params.get("from");
   const operations = usePoll(() => api.operations(), []);
   const list = usePoll(() => api.customScenarios(), []);
+  const builtin = usePoll(() => (from ? api.scenario(from).catch(() => null) : Promise.resolve(null)), [from]);
   const ops = operations.data ?? [];
   const scenarios = list.data ?? [];
   const current = scenarios.find((s) => s.id === selectedId) ?? null;
-  const isNew = selectedId === "new" || (!selectedId && !scenarios.length);
+  const missing = !!selectedId && selectedId !== "new" && !list.loading && !current && list.error == null;
 
   const [draft, setDraft] = useState<Draft>(blankDraft());
   const [baseline, setBaseline] = useState<string>(JSON.stringify(blankDraft()));
@@ -123,21 +144,22 @@ export function Builder() {
   // Load the selected scenario (or a blank draft) into the editor.
   useEffect(() => {
     if (!ops.length) return;
-    const next = current ? fromScenario(current) : blankDraft(ops[0]);
+    const blank = blankDraft(ops[0]);
+    const text = builtin.data ? scenarioText(t, builtin.data) : null;
+    const next = current ? fromScenario(current) : (builtin.data && text && fromBuiltin(builtin.data, ops, text.title, text.summary)) || blank;
     setDraft(next);
-    setBaseline(JSON.stringify(next));
+    // A draft copied from a built-in scenario is unsaved work until it is created.
+    setBaseline(JSON.stringify(current ? next : blank));
     setErrors({});
     setShowErrors(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, current?.updated_at, ops.length]);
-
-  // Pick the first scenario when nothing is selected.
-  useEffect(() => {
-    if (!selectedId && scenarios.length) setParams({ id: scenarios[0].id }, { replace: true });
-  }, [selectedId, scenarios, setParams]);
+  }, [selectedId, current?.updated_at, ops.length, builtin.data?.key]);
 
   const op = ops.find((o) => o.key === draft.operation);
-  const dirty = JSON.stringify(draft) !== baseline;
+  const dirty = ops.length > 0 && JSON.stringify(draft) !== baseline;
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  useTitle(draft.name.trim() || t("builder.title"));
   const local = useMemo(() => clientErrors(draft, op, t), [draft, op, t]);
   const shown = showErrors ? { ...local, ...errors } : errors;
 
@@ -156,11 +178,6 @@ export function Builder() {
     setErrors({});
   }
 
-  function select(id: string) {
-    if (dirty && !window.confirm(t("builder.discardConfirm"))) return;
-    setParams({ id }, { replace: false });
-  }
-
   async function save() {
     setShowErrors(true);
     if (Object.keys(local).length) return;
@@ -170,6 +187,7 @@ export function Builder() {
       const saved = current ? await api.updateCustomScenario(current.id, payload) : await api.createCustomScenario(payload);
       toast(current ? t("builder.saved") : t("builder.created"));
       await list.refresh();
+      dirtyRef.current = false;
       setParams({ id: saved.id }, { replace: true });
       const next = fromScenario(saved);
       setDraft(next);
@@ -185,12 +203,12 @@ export function Builder() {
   }
 
   async function remove() {
-    if (!current || !window.confirm(t("builder.deleteConfirm"))) return;
+    if (!current || !(await confirm({ text: t("builder.deleteConfirm"), action: t("builder.delete") }))) return;
     try {
       await api.deleteCustomScenario(current.id);
       toast(t("builder.deleted"));
-      const rest = await list.refresh();
-      setParams(rest && rest.length ? { id: rest[0].id } : { id: "new" }, { replace: true });
+      dirtyRef.current = false;
+      navigate("/scenarios", { replace: true });
     } catch (e) {
       toast(`${t("toast.failed")}: ${errorText(t, e)}`, "error");
     }
@@ -218,40 +236,18 @@ export function Builder() {
   const loadError = operations.error ?? list.error;
 
   return (
-    <>
+    <div className="page">
+      <UnsavedGuard dirty={dirtyRef} />
       <PageHead
-        title={t("builder.title")}
+        crumb={<Link to={current ? `/scenarios?s=${encodeURIComponent(current.key)}` : "/scenarios"} className="crumb"><IconBack size={12} /> {t("scenarios.title")}</Link>}
+        title={current ? t("builder.editTitle") : t("builder.title")}
         subtitle={t("builder.subtitle")}
-        actions={<button className="btn btn-primary" onClick={() => select("new")}>+ {t("builder.newScenario")}</button>}
+        actions={current && <Link className="btn btn-ghost" to="/builder">{t("builder.newScenario")}</Link>}
       />
       {loadError != null && <div className="alert" role="alert">{errorText(t, loadError)}</div>}
+      {missing && <div className="alert" role="alert">{t("builder.missing")}</div>}
 
       <div className="builder">
-        {/* List of the user's scenarios */}
-        <nav className="panel md-list builder-list" aria-label={t("builder.yours")}>
-          <div className="panel-head"><h2>{t("builder.yours")}</h2><span className="meta">{scenarios.length}</span></div>
-          <div className="scroll" data-testid="custom-list">
-            {isNew && (
-              <button className="md-item" aria-current="true">
-                <span className="t" dir="auto">{draft.name.trim() || t("builder.untitled")}</span>
-                <span className="s"><span className="dirty">{t("builder.unsaved")}</span></span>
-              </button>
-            )}
-            {scenarios.map((s) => (
-              <button key={s.id} className="md-item" aria-current={s.id === current?.id} onClick={() => select(s.id)}>
-                <span className="t" dir="auto">{s.name}</span>
-                <span className="s">
-                  <span className="mono ltr" style={{ fontSize: 11 }}>{s.operation}</span>
-                  {s.last_run ? <StatusBadge status={s.last_run.status} /> : <span>{t("scenarios.neverRun")}</span>}
-                </span>
-              </button>
-            ))}
-            {!scenarios.length && !list.loading && !isNew && (
-              <div className="empty"><strong>{t("builder.empty")}</strong>{t("builder.emptyHint")}</div>
-            )}
-          </div>
-        </nav>
-
         {/* Editor */}
         <section className="panel" aria-labelledby="editor-title" data-testid="editor">
           <div className="panel-head">
@@ -370,11 +366,11 @@ export function Builder() {
             </div>
             <div className="actions">
               {current && (
-                <button className="btn btn-ghost" onClick={run} disabled={dirty} title={dirty ? t("builder.saveFirst") : undefined}>
+                <button className="btn btn-ghost" onClick={run} disabled={dirty || !!blocked} title={dirty ? t("builder.saveFirst") : blocked ?? undefined}>
                   <IconPlay size={11} /> {t("builder.run")}
                 </button>
               )}
-              <button className="btn btn-primary" onClick={save} disabled={saving || (!dirty && !!current)}>
+              <button className="btn btn-primary" onClick={save} disabled={saving || missing || (!dirty && !!current)}>
                 {saving ? t("builder.saving") : current ? t("builder.save") : t("builder.create")}
               </button>
             </div>
@@ -409,6 +405,6 @@ export function Builder() {
           )}
         </div>
       </div>
-    </>
+    </div>
   );
 }

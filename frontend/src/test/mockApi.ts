@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { RunDetail, RunLog, Scenario } from "../api";
+import type { Report, RunDetail, RunLog, Scenario } from "../api";
 
 type Handler = (url: string, init?: RequestInit) => unknown;
 
@@ -64,6 +64,19 @@ export const logsFixture: RunLog[] = [
   { id: 1, ts: "2026-12-21T10:00:00Z", level: "INFO", source: "api", message: "Run queued" },
   { id: 2, ts: "2026-12-21T10:00:01Z", level: "ERROR", source: "odoo", message: "Target raised builtins.ZeroDivisionError: float division by zero" },
 ];
+
+export const reportFixture: Report = {
+  run: { id: runFixture.id, status: "reproduced", verdict_reason: runFixture.verdict_reason, replay_of: null, started_at: runFixture.started_at, finished_at: runFixture.finished_at, duration_ms: 412 },
+  scenario: { key: "zero_division", title: "Unhandled server exception" },
+  parameters: {},
+  environment: { odoo_version: "17.0", url: "http://odoo:8069", database: "replay_lab", addon: "replay_lab" },
+  expectation: { error_type: "ZeroDivisionError", message_contains: null },
+  observed: { error_type: "builtins.ZeroDivisionError", message: "float division by zero", traceback: runFixture.traceback, result: null },
+  server_evidence: runFixture.server_evidence,
+  timeline: [{ ts: "2026-12-21T10:00:00Z", level: "INFO", source: "api", message: "Run queued" }],
+  reproduce: { api: { method: "POST", path: "/api/runs", body: { scenario_key: "zero_division", params: {} } }, odoo_shell: "env['replay.lab.engine'].run_scenario('zero_division', {}, 'manual')" },
+  verification: { state: "unverified", run_id: null, at: null },
+};
 
 export const statsFixture = {
   total_runs: 12,

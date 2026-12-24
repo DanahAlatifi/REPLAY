@@ -1,34 +1,28 @@
-import { Fragment, type ReactElement, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { ACTIVE_STATUSES, ApiError, api, type RunDetail as Run, type RunLog } from "../api";
-import {
-  IconAlert, IconBack, IconBug, IconCheck, IconClock, IconCopy, IconDownload, IconMinus, IconPlug, IconReplay, IconTrash,
-} from "../components/Icons";
 import { AnalysisPanel } from "../components/AnalysisPanel";
-import { PageHead } from "../components/Layout";
+import { Node } from "../components/Chain";
+import { useConfirm } from "../components/Confirm";
+import { useRunBlock } from "../components/Environment";
+import { IconCopy, IconReplay, IconTrash } from "../components/Icons";
 import { StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/Toast";
-import { Dur, formatDate, formatTime, shortError, shortId } from "../lib/format";
+import { Dur, formatDate, formatTime, relativeTime, shortError, shortId } from "../lib/format";
+import { groupRuns } from "../lib/investigations";
 import { errorText, scenarioTitle } from "../lib/text";
+import { useTitle } from "../lib/title";
 import { usePoll } from "../lib/usePoll";
-
-const VERDICT_ICON: Record<string, ReactElement> = {
-  reproduced: <IconBug size={18} />,
-  passed: <IconCheck size={18} />,
-  not_reproduced: <IconMinus size={18} />,
-  unexpected_error: <IconAlert size={18} />,
-  infra_error: <IconPlug size={18} />,
-  running: <IconClock size={18} />,
-  queued: <IconClock size={18} />,
-};
 
 type Tab = "log" | "rpc" | "server" | "record";
 
 function Traceback({ text }: { text: string }) {
   const lines = text.replace(/\s+$/, "").split("\n");
   const ref = useRef<HTMLPreElement>(null);
+  // The last code line before the exception is where it was raised.
+  const raisedAt = lines.map((l, i) => (/^    \S/.test(l) ? i : -1)).filter((i) => i >= 0 && !/^[\s~^]+$/.test(lines[i])).pop();
   // Open at the bottom: the exception line is what matters first.
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
@@ -36,7 +30,7 @@ function Traceback({ text }: { text: string }) {
   return (
     <pre className="code" data-testid="traceback" ref={ref} dir="ltr">
       {lines.map((line, i) => (
-        <span key={i} className={i === lines.length - 1 || /^\S+(Error|Exception|Violation|Warning)\b/.test(line) ? "hl" : undefined}>
+        <span key={i} className={i === raisedAt ? "mark" : i === lines.length - 1 || /^\S+(Error|Exception|Violation|Warning)\b/.test(line) ? "hl" : undefined}>
           {line}{"\n"}
         </span>
       ))}
@@ -52,6 +46,10 @@ function explanation(t: ReturnType<typeof useTranslation>["t"], run: Run): strin
   return t(`run.explain.${run.status}`, { expected, observed });
 }
 
+function StatusLine({ run, text }: { run: Run; text: string }) {
+  return <><StatusBadge status={run.status} /> <span data-testid="explanation">{text}</span></>;
+}
+
 export function RunDetail() {
   const { id = "" } = useParams();
   const { t, i18n } = useTranslation();
@@ -62,6 +60,8 @@ export function RunDetail() {
   const { data: run, error } = usePoll(() => api.run(id), [id], { interval: 1000, active: isActive });
   const [logs, setLogs] = useState<RunLog[]>([]);
   const [tab, setTab] = useState<Tab | null>(null);
+  const confirm = useConfirm();
+  const blocked = useRunBlock();
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const lastLog = useRef(0);
@@ -71,7 +71,7 @@ export function RunDetail() {
     setLogs([]);
     setTab(null);
   }, [id]);
-  // Incremental log streaming: refetch new entries whenever the run changes state.
+  // Incremental log streaming: fetch new entries on every poll while the run is active, and once at the end.
   useEffect(() => {
     let cancelled = false;
     api.logs(id, lastLog.current).then((fresh) => {
@@ -80,7 +80,15 @@ export function RunDetail() {
       setLogs((prev) => [...prev, ...fresh.filter((l) => !prev.some((p) => p.id === l.id))]);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [id, run?.status, run?.finished_at, run?.error_type, run?.odoo_version]);
+  }, [id, run]);
+
+  // The other runs of this investigation: same scenario, linked through replay_of.
+  const siblings = usePoll(
+    () => (run ? api.runs({ scenario_key: run.scenario_key, limit: 200 }) : Promise.resolve(null)),
+    [run?.id, run?.status],
+  );
+  const title = run ? scenarioTitle(t, run.scenario_key, run.scenario_title) : null;
+  useTitle(title ? `${title} #${shortId(id)}` : t("history.title"));
 
   async function rerun() {
     setBusy(true);
@@ -96,7 +104,7 @@ export function RunDetail() {
   }
 
   async function remove() {
-    if (!window.confirm(t("run.deleteConfirm"))) return;
+    if (!(await confirm({ text: t("run.deleteConfirm"), action: t("run.delete") }))) return;
     try {
       await api.deleteRun(id);
       toast(t("toast.deleted"));
@@ -116,183 +124,129 @@ export function RunDetail() {
     }
   }
 
-  const crumb = <Link to="/runs" className="crumb"><IconBack size={12} /> {t("run.back")}</Link>;
-
   if (error != null && !run) {
     const missing = error instanceof ApiError && error.status === 404;
     return (
-      <>
-        <PageHead crumb={crumb} title={t("errors.runUnavailable")} />
-        <div className="panel empty">
-          <strong>{missing ? t("errors.notFound") : errorText(t, error)}</strong>
-          <Link to="/runs" className="link">{t("run.back")}</Link>
-        </div>
-      </>
+      <div className="pane">
+        <h1>{t("errors.runUnavailable")}</h1>
+        <p>{missing ? t("errors.notFound") : errorText(t, error)}</p>
+        <p><Link to="/runs" className="link">{t("run.allRuns")}</Link></p>
+      </div>
     );
   }
-  if (!run) return <><PageHead crumb={crumb} title={t("common.loading")} /><div className="skeleton" style={{ height: 240 }} /></>;
+  if (!run) return <div className="pane"><div className="skeleton" style={{ height: 240 }} aria-label={t("common.loading")} /></div>;
 
   const evidence = run.server_evidence as Record<string, string | number | null> | null;
   const active = isActive(run);
   const serverTb = evidence?.server_traceback ? String(evidence.server_traceback) : null;
-  const defaultTab: Tab = run.traceback ? "rpc" : serverTb ? "server" : "log";
-  const current = tab ?? defaultTab;
-  const title = scenarioTitle(t, run.scenario_key, run.scenario_title);
-  const expectedHuman = t(`scen.${run.scenario_key}.expected`, { defaultValue: "" });
+  // The server traceback ends in the code that failed; the RPC one wraps it in Odoo's own frames.
+  const current: Tab = tab ?? (serverTb ? "server" : run.traceback ? "rpc" : "log");
   const returned = run.result ? (run.result as Record<string, unknown>).result ?? run.result : null;
+  const chain = siblings.data?.items ? groupRuns(siblings.data.items).find((g) => g.runs.some((r) => r.id === run.id)) : undefined;
+  const members = chain?.runs ?? [run];
+  const inputs = Object.entries(run.params);
+  const tabs: [Tab, string, boolean][] = [
+    ["server", t("run.serverTraceback"), !!serverTb],
+    ["rpc", t("run.rpcTraceback"), !!run.traceback],
+    ["log", `${t("run.log")} (${logs.length})`, true],
+    ["record", t("run.serverRecord"), !!evidence],
+  ];
 
   return (
     <>
-      <PageHead
-        crumb={crumb}
-        title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>{title} <StatusBadge status={run.status} /></span>}
-        subtitle={<><span className="mono ltr">#{shortId(run.id)}</span> · {formatDate(run.started_at ?? run.created_at, lang)}</>}
-        actions={
-          <>
-            <a className="btn btn-ghost" href={api.reportUrl(run.id, "markdown")} download><IconDownload size={14} /> {t("run.downloadReport")}</a>
-            <a className="btn btn-ghost" href={api.reportUrl(run.id, "json")} target="_blank" rel="noreferrer">{t("run.downloadJson")}</a>
-            <button className="btn btn-quiet btn-icon" onClick={remove} disabled={active} aria-label={t("common.delete")} title={t("common.delete")}><IconTrash size={15} /></button>
-            <button className="btn btn-primary" onClick={rerun} disabled={busy || active}><IconReplay size={14} /> {t("run.rerun")}</button>
-          </>
-        }
-      />
-
-      <div className="inv">
-        <div className="col inv-summary">
-          {/* Human-readable: what happened */}
-          <section className="panel" aria-labelledby="summary-title">
-            <div className={`verdict v-${run.status}`} aria-live="polite">
-              <div className="ico">{VERDICT_ICON[run.status]}</div>
-              <div>
-                <h2 id="summary-title">{active ? t("run.inProgress") : t(`status.${run.status}`)}</h2>
-                <p data-testid="explanation">{explanation(t, run)}</p>
-              </div>
-            </div>
-            <div className="compare">
-              <div>
-                <span className="label">{t("run.expectedOutcome")}</span>
-                <div style={{ marginTop: 6 }} className="exc">{run.expected_error ?? t("common.noError")}</div>
-                {expectedHuman && <p>{expectedHuman}</p>}
-              </div>
-              <div>
-                <span className="label">{t("run.actualOutcome")}</span>
-                <div style={{ marginTop: 6 }} className="exc" data-testid="observed-error">
-                  {run.error_type ?? (active ? "…" : t("common.noError"))}
-                </div>
-                {!run.error_type && returned != null && (
-                  <p><span className="faint">{t("run.returned")}: </span><code className="mono ltr">{JSON.stringify(returned)}</code></p>
-                )}
-              </div>
-            </div>
-          </section>
+      <header className="run-head">
+        <div style={{ minWidth: 0 }}>
+          <h1 dir="auto">{title}</h1>
+          <p aria-live="polite"><StatusLine run={run} text={explanation(t, run)} /></p>
         </div>
-
-        <div className="col inv-rest">
-          {run.error_type && (
-            <section className="panel" aria-labelledby="err-title">
-              <div className="panel-head"><h2 id="err-title">{t("run.errorDetails")}</h2></div>
-              <div className="panel-body">
-                <div className="kv" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>
-                  <dt style={{ paddingInlineStart: 0 }}>{t("run.errorType")}</dt>
-                  <dd className="exc" style={{ textAlign: "start" }}>{run.error_type}</dd>
-                </div>
-                {run.error_message && (
-                  <>
-                    <span className="label" style={{ display: "block", marginTop: 10 }}>{t("run.errorMessage")}</span>
-                    <div className="errmsg" dir="ltr">{run.error_message}</div>
-                  </>
-                )}
-              </div>
-            </section>
-          )}
-
-          <AnalysisPanel key={run.id} run={run} />
-
-          {/* Raw technical evidence, unchanged */}
-          <section className="panel" aria-labelledby="ev-title">
-            <div className="panel-head">
-              <div>
-                <h2 id="ev-title">{t("run.evidence")}</h2>
-                <span className="meta">{t("run.evidenceHint")}</span>
-              </div>
-              <div className="tabs" role="tablist">
-                <button className="tab" role="tab" aria-selected={current === "rpc"} disabled={!run.traceback} onClick={() => setTab("rpc")}>{t("run.rpcTraceback")}</button>
-                <button className="tab" role="tab" aria-selected={current === "server"} disabled={!serverTb} onClick={() => setTab("server")}>{t("run.serverTraceback")}</button>
-                <button className="tab" role="tab" aria-selected={current === "record"} disabled={!evidence} onClick={() => setTab("record")}>{t("run.serverRecord")}</button>
-                <button className="tab" role="tab" aria-selected={current === "log"} onClick={() => setTab("log")}>
-                  {t("run.log")} <span className="faint">({logs.length})</span>
-                </button>
-              </div>
-            </div>
-            {current === "rpc" && run.traceback && <Traceback text={run.traceback} />}
-            {current === "server" && serverTb && <Traceback text={serverTb} />}
-            {current === "record" && evidence && (
-              <div className="evidence-grid">
-                <div><span className="label">{t("run.serverStatus")}</span><strong className="mono">{String(evidence.status)}</strong></div>
-                <div><span className="label">{t("run.raisedInOdoo")}</span><strong className="exc">{evidence.exception_type ? String(evidence.exception_type) : "—"}</strong></div>
-                <div><span className="label">{t("run.serverTime")}</span><strong><Dur ms={evidence.duration_ms as number | null} /></strong></div>
-                <div><span className="label">{t("run.recorded")}</span><strong className="mono ltr">{evidence.create_date ? String(evidence.create_date) : "—"}</strong></div>
-              </div>
-            )}
-            {current === "log" && (
-              <ol className="log" data-testid="logs" dir="ltr">
-                {logs.map((log) => (
-                  <li key={log.id} className={log.level}>
-                    <time dateTime={log.ts}>{formatTime(log.ts, "en")}</time>
-                    <span className="lvl">{log.level}</span>
-                    <span className="src">{log.source}</span>
-                    <span className="msg">{log.message}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            {(current === "rpc" || current === "server") && !run.traceback && !serverTb && <div className="empty">{t("run.noTraceback")}</div>}
-          </section>
+        <div className="actions">
+          <button className="btn btn-quiet btn-icon" onClick={remove} disabled={active} aria-label={t("run.delete")} title={t("run.delete")}><IconTrash size={15} /></button>
+          {!active && <Link className="btn btn-ghost" to={`/reports/${run.id}`}>{t("run.openReport")}</Link>}
+          <button className="btn btn-primary" onClick={rerun} disabled={busy || active || !!blocked} title={blocked ?? undefined}><IconReplay size={14} /> {t("run.rerun")}</button>
         </div>
+      </header>
 
-        <aside className="aside">
-          <section className="panel" aria-labelledby="facts-title">
-            <div className="panel-head"><h2 id="facts-title">{t("run.facts")}</h2></div>
-            <dl className="kv">
-              <dt>{t("table.status")}</dt><dd><StatusBadge status={run.status} /></dd>
-              <dt>{t("run.runId")}</dt>
-              <dd>
-                <button className="btn btn-quiet btn-sm mono ltr" onClick={copyId} title={t("common.copy")}>
-                  {shortId(run.id)} <IconCopy size={12} /> {copied && <span className="faint">{t("common.copied")}</span>}
-                </button>
-              </dd>
-              <dt>{t("run.scenario")}</dt>
-              <dd>
-                <Link className="link" to={run.scenario_key.startsWith("custom:") ? `/builder?id=${run.scenario_key.slice(7)}` : `/scenarios?s=${run.scenario_key}`}>{title}</Link>
-                {run.scenario_source === "custom" && <> <span className="chip">{t("builder.custom")}</span></>}
-              </dd>
-              <dt>{t("run.started")}</dt><dd>{formatDate(run.started_at, lang)}</dd>
-              <dt>{t("run.finished")}</dt><dd>{formatDate(run.finished_at, lang)}</dd>
-              <dt>{t("run.duration")}</dt><dd><Dur ms={run.duration_ms} /></dd>
-              <dt>{t("run.target")}</dt><dd>Odoo {run.odoo_version ?? "—"}</dd>
-              <dt>{t("run.database")}</dt><dd className="mono ltr">{run.target_db ?? "—"}</dd>
-              {run.replay_of && (<><dt>↺</dt><dd><Link className="link mono" to={`/runs/${run.replay_of}`}>{t("run.replayOf", { id: shortId(run.replay_of) })}</Link></dd></>)}
+      <div className="split split-run">
+        <aside className="pane-side">
+          <section>
+            <h2 className="side-h">{t("run.investigation")}</h2>
+            <ol className="run-list" data-testid="chain">
+              {members.map((r) => (
+                <li key={r.id}>
+                  <Link to={`/runs/${r.id}`} aria-current={r.id === run.id ? "page" : undefined}>
+                    <Node status={r.id === run.id ? run.status : r.status} />
+                    <span>{t(`status.${r.id === run.id ? run.status : r.status}`)}<small title={formatDate(r.created_at, lang)}><span className="mono ltr">{shortId(r.id)}</span> · {relativeTime(r.created_at, lang)}</small></span>
+                  </Link>
+                </li>
+              ))}
+              {chain && !["verified", "not_applicable"].includes(chain.state) && (
+                <li className="end"><Node status="end" /><span>{t(members[0].status === "unexpected_error" ? "run.endsExpected" : "run.endsFixed")}</span></li>
+              )}
+            </ol>
+          </section>
+          <section>
+            <h2 className="side-h">{t("run.facts")}</h2>
+            <dl className="facts">
+              <div><dt>{t("run.runId")}</dt><dd>
+                <button className="linkbtn mono ltr" onClick={copyId} title={t("common.copy")}>{copied ? t("common.copied") : <>{shortId(run.id)} <IconCopy size={11} /></>}</button>
+              </dd></div>
+              <div><dt>{t("run.started")}</dt><dd>{formatDate(run.started_at ?? run.created_at, lang)}</dd></div>
+              <div><dt>{t("run.duration")}</dt><dd><Dur ms={run.duration_ms} /></dd></div>
+              <div><dt>{t("run.target")}</dt><dd>Odoo {run.odoo_version?.split("-")[0] ?? "—"}</dd></div>
+              <div><dt>{t("run.database")}</dt><dd className="mono ltr">{run.target_db ?? "—"}</dd></div>
             </dl>
           </section>
-          <section className="panel" aria-labelledby="params-title">
-            <div className="panel-head"><h2 id="params-title">{t("common.parameters")}</h2></div>
-            <div className="panel-body">
-              {Object.keys(run.params).length ? (
-                <dl className="kv" style={{ margin: "-14px" }}>
-                  {Object.entries(run.params).map(([k, v]) => (
-                    <Fragment key={k}><dt className="mono ltr">{k}</dt><dd className="mono ltr">{String(v)}</dd></Fragment>
-                  ))}
-                </dl>
-              ) : <span className="muted">{t("common.none")}</span>}
-            </div>
+          <section>
+            <h2 className="side-h">{t("common.parameters")}</h2>
+            <dl className="facts">
+              {inputs.length ? inputs.map(([k, v]) => <div key={k}><dt className="mono ltr">{k}</dt><dd className="mono ltr">{String(v)}</dd></div>) : <div className="faint">{t("common.none")}</div>}
+            </dl>
           </section>
-          {run.verdict_reason && (
-            <section className="panel">
-              <div className="panel-head"><h2>{t("run.engineVerdict")}</h2></div>
-              <div className="panel-body mono ltr" style={{ fontSize: 12, color: "var(--ink-2)" }} dir="ltr">{run.verdict_reason}</div>
-            </section>
-          )}
+          <Link className="link side-h" style={{ fontSize: 13 }} to={`/scenarios?s=${encodeURIComponent(run.scenario_key)}`}>{t("run.openScenario")}</Link>
         </aside>
+
+        <div className="pane">
+          <section className="compare2" aria-label={t("run.summary")}>
+            <div><div className="k">{t("run.expectedOutcome")}</div><div className="exc">{run.expected_error ?? t("common.noError")}</div></div>
+            <div><div className="k">{t("run.actualOutcome")}</div><div className="exc" data-testid="observed-error">{run.error_type ?? (active ? "…" : t("common.noError"))}</div></div>
+            {run.error_message && <div className="errmsg" dir="ltr">{run.error_message}</div>}
+            {!run.error_type && returned != null && <div className="errmsg" dir="ltr">{JSON.stringify(returned)}</div>}
+            {["infra_error", "unexpected_error"].includes(run.status) && run.verdict_reason && run.verdict_reason !== run.error_message && (
+              <div className="faint mono ltr" style={{ gridColumn: "1 / -1" }} dir="ltr">{run.verdict_reason}</div>
+            )}
+          </section>
+          <AnalysisPanel key={run.id} run={run} />
+        </div>
+
+        <section className="ev" aria-label={t("run.evidence")}>
+          <div className="tabs" role="tablist" aria-label={t("run.evidence")}>
+            {tabs.map(([key, label, enabled]) => (
+              <button key={key} className="tab" role="tab" aria-selected={current === key} disabled={!enabled} onClick={() => setTab(key)}>{label}</button>
+            ))}
+          </div>
+          {current === "rpc" && run.traceback && <Traceback text={run.traceback} />}
+          {current === "server" && serverTb && <Traceback text={serverTb} />}
+          {current === "record" && evidence && (
+            <div className="evidence-grid">
+              <div><span className="label">{t("run.serverStatus")}</span><strong className="mono">{String(evidence.status)}</strong></div>
+              <div><span className="label">{t("run.raisedInOdoo")}</span><strong className="exc">{evidence.exception_type ? String(evidence.exception_type) : "—"}</strong></div>
+              <div><span className="label">{t("run.serverTime")}</span><strong><Dur ms={evidence.duration_ms as number | null} /></strong></div>
+              <div><span className="label">{t("run.recorded")}</span><strong className="mono ltr">{evidence.create_date ? String(evidence.create_date) : "—"}</strong></div>
+            </div>
+          )}
+          {current === "log" && (
+            <ol className="log" data-testid="logs" dir="ltr">
+              {logs.map((log) => (
+                <li key={log.id} className={log.level}>
+                  <time dateTime={log.ts}>{formatTime(log.ts, "en")}</time>
+                  <span className="lvl">{log.level}</span>
+                  <span className="src">{log.source}</span>
+                  <span className="msg">{log.message}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       </div>
     </>
   );

@@ -9,7 +9,7 @@ import { Overview } from "../pages/Overview";
 import { Reports } from "../pages/Reports";
 import { RunDetail } from "../pages/RunDetail";
 import { Runs } from "../pages/Runs";
-import { envFixture, logsFixture, mockFetch, runFixture, scenarioFixture, statsFixture } from "./mockApi";
+import { envFixture, logsFixture, mockFetch, reportFixture, runFixture, scenarioFixture, statsFixture } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
 const notFound = () => new Response(JSON.stringify({ detail: "No analysis" }), { status: 404 });
@@ -78,11 +78,14 @@ describe("RunDetail page", () => {
     );
     expect(screen.getByTestId("observed-error")).toHaveTextContent("builtins.ZeroDivisionError");
     expect(screen.getByText("float division by zero")).toBeInTheDocument();
+    // Opens on the server traceback, which ends in the code that failed.
+    expect(screen.getByTestId("traceback")).toHaveTextContent("server tb");
+    await userEvent.click(screen.getByRole("tab", { name: "RPC traceback" }));
     expect(screen.getByTestId("traceback")).toHaveTextContent("ZeroDivisionError: float division by zero");
 
     await userEvent.click(screen.getByRole("tab", { name: /execution log/i }));
     await waitFor(() => expect(screen.getByTestId("logs").children).toHaveLength(2));
-    expect(screen.getByRole("link", { name: /report/i })).toHaveAttribute("href", `/api/runs/${runFixture.id}/report?format=markdown`);
+    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute("href", `/reports/${runFixture.id}`);
   });
 
   it("re-runs through the replay endpoint", async () => {
@@ -131,8 +134,9 @@ describe("Runs page", () => {
 });
 
 describe("Reports page", () => {
-  it("offers Markdown and JSON downloads for each run", async () => {
+  it("shows a readable report with Markdown and JSON downloads", async () => {
     mockFetch({
+      [`/api/runs/${runFixture.id}/report`]: reportFixture,
       "/api/scenarios": [scenarioFixture],
       "/api/runs": { items: [runFixture], total: 1, limit: 20, offset: 0 },
     });
@@ -140,6 +144,9 @@ describe("Reports page", () => {
     const md = await screen.findByRole("link", { name: /markdown/i });
     expect(md).toHaveAttribute("href", `/api/runs/${runFixture.id}/report?format=markdown`);
     expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute("href", `/api/runs/${runFixture.id}/report?format=json`);
+    const report = await screen.findByTestId("report");
+    expect(within(report).getByText("float division by zero")).toBeInTheDocument();
+    expect(within(report).getByText(/POST \/api\/runs/)).toBeInTheDocument();
   });
 });
 

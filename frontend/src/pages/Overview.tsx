@@ -12,11 +12,13 @@ import { Severity, StatusBadge } from "../components/StatusBadge";
 import { useToast } from "../components/Toast";
 import { Dur, STATUS_ORDER, formatTime, isToday, relativeTime } from "../lib/format";
 import { errorText, scenarioText, scenarioTitle } from "../lib/text";
+import { useTitle } from "../lib/title";
 import { usePoll } from "../lib/usePoll";
 
 export function Overview() {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
+  useTitle(t("overview.title"));
   const navigate = useNavigate();
   const toast = useToast();
   const [launch, setLaunch] = useState<Scenario | null>(null);
@@ -25,7 +27,14 @@ export function Overview() {
   const runs = usePoll(() => api.runs({ limit: 50 }), [], live);
   const scenarios = usePoll(() => api.scenarios(), []);
   const custom = usePoll(() => api.customScenarios(), []);
-  const customName = (key: string) => custom.data?.find((c) => c.key === key)?.name;
+  // A deleted custom scenario keeps its runs: use the name stored on them instead of its internal key.
+  const customName = (key: string) => {
+    if (!key.startsWith("custom:")) return undefined;
+    const saved = custom.data?.find((c) => c.key === key)?.name;
+    if (saved || !custom.data) return saved;
+    const past = runs.data?.items.find((r) => r.scenario_key === key)?.scenario_title;
+    return past ? t("overview.deletedNamed", { name: past }) : t("overview.deletedScenario");
+  };
 
   const s = stats.data;
   const total = s?.total_runs ?? 0;
@@ -43,11 +52,11 @@ export function Overview() {
   const loadError = stats.error ?? runs.error;
 
   return (
-    <>
+    <div className="page">
       <PageHead
         title={t("overview.title")}
         subtitle={t("overview.subtitle")}
-        actions={<Link to="/scenarios" className="btn btn-primary"><IconPlay size={12} /> {t("overview.newReplay")}</Link>}
+        actions={<Link to="/" className="btn btn-primary"><IconPlay size={12} /> {t("overview.newReplay")}</Link>}
       />
       {loadError != null && <div className="alert" role="alert">{errorText(t, loadError)}</div>}
 
@@ -197,6 +206,6 @@ export function Overview() {
           onLaunched={(id) => { toast(t("toast.queued")); navigate(`/runs/${id}`); }}
         />
       )}
-    </>
+    </div>
   );
 }

@@ -5,10 +5,11 @@ import { api, type RunStatus } from "../api";
 import { PageHead } from "../components/Layout";
 import { RunsTable } from "../components/RunsTable";
 import { errorText, scenarioText } from "../lib/text";
+import { useTitle } from "../lib/title";
 import { usePoll } from "../lib/usePoll";
 
 const PAGE = 20;
-export const STATUS_FILTERS: (RunStatus | "")[] = ["", "reproduced", "passed", "not_reproduced", "unexpected_error", "infra_error", "running"];
+export const STATUS_FILTERS: (RunStatus | "")[] = ["", "reproduced", "passed", "not_reproduced", "unexpected_error", "infra_error", "running", "queued"];
 
 /** Filters live in the URL (?status=&scenario=&page=) so views can be linked and survive refresh. */
 export function useRunFilters() {
@@ -27,19 +28,24 @@ export function useRunFilters() {
   return { status, scenario, page, update };
 }
 
-export function RunFilters({ status, scenario, update }: ReturnType<typeof useRunFilters>) {
+export function RunFilters({ status, scenario, update, compact = false }: ReturnType<typeof useRunFilters> & { compact?: boolean }) {
   const { t } = useTranslation();
   const scenarios = usePoll(() => api.scenarios(), []);
   const custom = usePoll(() => api.customScenarios(), []);
   return (
     <div className="toolbar">
-      <div className="seg" role="group" aria-label={t("history.filterStatus")}>
+      {compact ? (
+        <select className="select" aria-label={t("history.filterStatus")} value={status} onChange={(e) => update({ status: e.target.value })}>
+          <option value="">{t("history.allResults")}</option>
+          {STATUS_FILTERS.filter(Boolean).map((f) => <option key={f} value={f}>{t(`status.${f}`)}</option>)}
+        </select>
+      ) : <div className="seg" role="group" aria-label={t("history.filterStatus")}>
         {STATUS_FILTERS.map((f) => (
           <button key={f || "all"} aria-pressed={status === f} onClick={() => update({ status: f })}>
             {f ? t(`status.${f}`) : t("common.all")}
           </button>
         ))}
-      </div>
+      </div>}
       <select className="select" aria-label={t("history.filterScenario")} value={scenario} onChange={(e) => update({ scenario: e.target.value })}>
         <option value="">{t("common.allScenarios")}</option>
         <optgroup label={t("nav.scenarios")}>
@@ -71,6 +77,7 @@ export function Pager({ offset, pageSize, total, onPage }: { offset: number; pag
 
 export function Runs() {
   const { t } = useTranslation();
+  useTitle(t("history.title"));
   const filters = useRunFilters();
   const { status, scenario, page, update } = filters;
   const offset = page * PAGE;
@@ -82,7 +89,7 @@ export function Runs() {
   const data = runs.data;
 
   return (
-    <>
+    <div className="page">
       <PageHead title={t("history.title")} subtitle={t("history.subtitle")} />
       <RunFilters {...filters} />
       {runs.error != null && <div className="alert" role="alert">{errorText(t, runs.error)}</div>}
@@ -99,6 +106,6 @@ export function Runs() {
           </div>
         )}
       </section>
-    </>
+    </div>
   );
 }
